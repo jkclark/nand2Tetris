@@ -17,7 +17,7 @@ class Line:
         self.assembly_parts_symbols_replaced: list[LinePart] = []
         self.machine_code_parts: list[LinePart] = []
 
-        self.parse(assembly_text)
+        self.parse()
 
     @property
     def assembly(self):
@@ -36,7 +36,7 @@ class Line:
         for part in self.assembly_parts:
             new_value = symbol_table[part.value] if part.is_symbol else part.value
             assembly_parts_symbols_replaced.append(
-                LinePart(value=new_value, is_symbol=False)
+                LinePart(value=new_value, is_symbol=False, is_label=False)
             )
         self.assembly_parts_symbols_replaced = assembly_parts_symbols_replaced
 
@@ -56,7 +56,7 @@ class LabelCommand(Line):
         self.assembly_parts = [LinePart(value=parts[1], is_symbol=True, is_label=True)]
 
     def translate_to_machine_code(self):
-        return ""
+        return
 
 
 class AInstruction(Line):
@@ -70,7 +70,13 @@ class AInstruction(Line):
         self.assembly_parts = [LinePart(value=parts[1], is_symbol=is_symbol, is_label=False)]
 
     def translate_to_machine_code(self):
-        ...
+        self.machine_code_parts.append(
+            LinePart(
+                value=f"0{int(self.assembly_parts_symbols_replaced[0].value):0>15b}",
+                is_symbol=False,
+                is_label=False
+            )
+        )
 
 class CInstruction(Line):
     def __init__(self, line_num, assembly_text):
@@ -97,7 +103,76 @@ class CInstruction(Line):
             ]
 
     def translate_to_machine_code(self):
-        ...
+        dest_part, comp_part, jump_part = self.assembly_parts_symbols_replaced
+        # Fixed "111" prefix for all C-instructions
+        self.machine_code_parts.append(LinePart(value="111", is_symbol=False, is_label=False))
+        self.machine_code_parts.append(LinePart(value=self.translate_dest(dest_part.value), is_symbol=False, is_label=False))
+        self.machine_code_parts.append(LinePart(value=self.translate_comp(comp_part.value), is_symbol=False, is_label=False))
+        self.machine_code_parts.append(LinePart(value=self.translate_jump(jump_part.value), is_symbol=False, is_label=False))
+
+    def translate_dest(self, dest_value: str) -> str:
+        table = {
+            "":    0,
+            "M":   1,
+            "D":   2,
+            "MD":  3,
+            "A":   4,
+            "AM":  5,
+            "AD":  6,
+            "AMD": 7,
+        }
+
+        return f"{table[dest_value]:0>3b}"
+
+    def translate_comp(self, comp_value: str) -> str:
+        # There must be a more intelligent way to do this
+        # but this seemed straightforward enough
+        table = {
+            "0": "0101010",
+            "1": "0111111",
+            "-1": "0111010",
+            "D": "0001100",
+            "A": "0110000",
+            "M": "1110000",
+            "!D": "0001101",
+            "!A": "0110001",
+            "!M": "1110001",
+            "-D": "0001111",
+            "-A": "0110011",
+            "-M": "1110011",
+            "D+1": "0011111",
+            "A+1": "0110111",
+            "M+1": "1110111",
+            "D-1": "0001110",
+            "A-1": "0110010",
+            "M-1": "1110010",
+            "D+A": "0000010",
+            "D+M": "1000010",
+            "D-A": "0010011",
+            "D-M": "1010011",
+            "A-D": "0000111",
+            "M-D": "1000111",
+            "D&A": "0000000",
+            "D&M": "1000000",
+            "D|A": "0010101",
+            "D|M": "1010101",
+        }
+
+        return table[comp_value]
+
+    def translate_jump(self, jump_value: str) -> str:
+        table = {
+            "":    0,
+            "JGT": 1,
+            "JEQ": 2,
+            "JGE": 3,
+            "JLT": 4,
+            "JNE": 5,
+            "JLE": 6,
+            "JMP": 7,
+        }
+
+        return f"{table[jump_value]:0>3b}"
 
 
 class Program:
@@ -147,6 +222,8 @@ class Program:
         for line in lines:
             line.translate_to_machine_code()
 
+        return [line.machine_code for line in lines]
+
 def get_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("assembly_file")
@@ -158,9 +235,23 @@ def get_assembly_lines(filename: str) -> list[str]:
     """Get all lines from the file, removing any surrounding whitespace."""
     with open(filename, "r", encoding="utf-8") as assembly_file:
         lines = assembly_file.readlines();
-        return [line.strip() for line in lines]
+        nonempty_assembly_lines = []
+        for line in lines:
+            new_line = line.strip()
+            if new_line:
+                nonempty_assembly_lines.append(new_line)
+
+        return nonempty_assembly_lines
+
+def write_machine_code_to_file(machine_code: list[str], filename: str) -> None:
+    """Write all machine code lines to a file."""
+    with open(filename, "w", encoding="utf-8") as machine_code_file:
+        machine_code_file.writelines(machine_code)
 
 
 if __name__ == "__main__":
     args = get_args()
     assembly_lines = get_assembly_lines(args.assembly_file)
+    program = Program(assembly_lines)
+    machine_code = program.get_machine_code_from_assembly()
+    write_machine_code_to_file([f"{machine_code_line}\n" for machine_code_line in machine_code], args.output_file)
