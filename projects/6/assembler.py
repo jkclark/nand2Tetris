@@ -78,6 +78,7 @@ class AInstruction(Line):
             )
         )
 
+
 class CInstruction(Line):
     def __init__(self, line_num, assembly_text):
         super().__init__(line_num, assembly_text)
@@ -106,8 +107,8 @@ class CInstruction(Line):
         dest_part, comp_part, jump_part = self.assembly_parts_symbols_replaced
         # Fixed "111" prefix for all C-instructions
         self.machine_code_parts.append(LinePart(value="111", is_symbol=False, is_label=False))
-        self.machine_code_parts.append(LinePart(value=self.translate_dest(dest_part.value), is_symbol=False, is_label=False))
         self.machine_code_parts.append(LinePart(value=self.translate_comp(comp_part.value), is_symbol=False, is_label=False))
+        self.machine_code_parts.append(LinePart(value=self.translate_dest(dest_part.value), is_symbol=False, is_label=False))
         self.machine_code_parts.append(LinePart(value=self.translate_jump(jump_part.value), is_symbol=False, is_label=False))
 
     def translate_dest(self, dest_value: str) -> str:
@@ -180,10 +181,24 @@ class Program:
         self.assembly = assembly
 
     def get_machine_code_from_assembly(self):
+        # Prepare symbol table
+        symbol_table = {
+            "SP": 0,
+            "LCL": 1,
+            "ARG": 2,
+            "THIS": 3,
+            "THAT": 4,
+            "SCREEN": 16384,
+            "KBD": 24576,
+        }
+        for i in range(16):
+            symbol_table[f"R{i}"] = i
+
+        # Parse each line
         line_num = 0  # For assigning instruction numbers to labels
-        symbol_table = {}
         lines: list[Line] = []
         for line in self.assembly:
+
             # Comment
             if line.startswith("//"):
                 continue  # Ignore comments
@@ -203,15 +218,17 @@ class Program:
 
             line_num += 1
 
-        # Assign values to symbols (labels and nonlabels)
+        # Assign values to symbols (first labels, then variables)
         START_SYMBOL_ADDRESS = 16
         new_symbols_so_far = 0
         for line in lines:
             for part in line.assembly_parts:
-                if part.is_symbol:
-                    if part.is_label:
-                        symbol_table[part.value] = line.line_num + 1
-                    elif part.value not in symbol_table.values():
+                if part.is_symbol and part.is_label:
+                        symbol_table[part.value] = line.line_num
+
+        for line in lines:
+            for part in line.assembly_parts:
+                    if part.is_symbol and part.value not in symbol_table.keys():
                         symbol_table[part.value] = START_SYMBOL_ADDRESS + new_symbols_so_far
                         new_symbols_so_far += 1
 
@@ -223,6 +240,7 @@ class Program:
             line.translate_to_machine_code()
 
         return [line.machine_code for line in lines]
+
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -243,10 +261,14 @@ def get_assembly_lines(filename: str) -> list[str]:
 
         return nonempty_assembly_lines
 
+
 def write_machine_code_to_file(machine_code: list[str], filename: str) -> None:
     """Write all machine code lines to a file."""
     with open(filename, "w", encoding="utf-8") as machine_code_file:
-        machine_code_file.writelines(machine_code)
+        for line in machine_code:
+            if line:
+                machine_code_file.write(line)
+                machine_code_file.write("\n")
 
 
 if __name__ == "__main__":
@@ -254,4 +276,4 @@ if __name__ == "__main__":
     assembly_lines = get_assembly_lines(args.assembly_file)
     program = Program(assembly_lines)
     machine_code = program.get_machine_code_from_assembly()
-    write_machine_code_to_file([f"{machine_code_line}\n" for machine_code_line in machine_code], args.output_file)
+    write_machine_code_to_file(machine_code, args.output_file)
